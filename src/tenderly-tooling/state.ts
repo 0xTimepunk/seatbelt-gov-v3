@@ -37,6 +37,56 @@ type InterestDataChangedType = {
   variableRateSlope2: number | string;
 };
 
+// V4 Hub Asset struct fields (from IHub.sol)
+type HubAssetChangedType = {
+  liquidity?: string;
+  realizedFees?: string;
+  decimals?: string;
+  addedShares?: string;
+  swept?: string;
+  premiumOffsetRay?: string;
+  drawnShares?: string;
+  premiumShares?: string;
+  liquidityFee?: string;
+  drawnIndex?: string;
+  drawnRate?: string;
+  lastUpdateTimestamp?: string;
+  underlying?: Address;
+  irStrategy?: Address;
+  feeReceiver?: Address;
+  reinvestmentController?: Address;
+};
+// V4 Hub SpokeData struct fields (from IHub.sol)
+type HubSpokeDataChangedType = {
+  drawnShares?: string;
+  premiumShares?: string;
+  premiumOffsetRay?: string;
+  addedShares?: string;
+  addCap?: string;
+  drawCap?: string;
+  riskPremiumThreshold?: string;
+  active?: string;
+  halted?: string;
+  deficitRay?: string;
+};
+// V4 Spoke LiquidationConfig struct fields (from ISpoke.sol)
+type SpokeLiquidationConfigChangedType = {
+  targetHealthFactor?: string;
+  healthFactorForMaxBonus?: string;
+  liquidationBonusFactor?: string;
+};
+// V4 Spoke DynamicReserveConfig struct fields (from ISpoke.sol)
+type SpokeDynamicConfigChangedType = {
+  collateralFactor?: string;
+  maxLiquidationBonus?: string;
+  liquidationFee?: string;
+};
+// V4 Spoke PositionManagerConfig (from ISpoke.sol)
+type SpokePositionManagerChangedType = {
+  active?: string;
+  approval?: Record<string, string>;
+};
+
 type ChangeMap = {
   _reserves: ReservesChangedType;
   _eModeCategories: EModeChangedType;
@@ -49,6 +99,15 @@ type ChangeMap = {
   balanceOf: Record<string, string>;
   allowed: Record<string, string>;
   balances: Record<string, string>;
+  // V4 Hub storage
+  _assets: HubAssetChangedType;
+  _spokes: HubSpokeDataChangedType;
+  // V4 Spoke storage
+  _liquidationConfig: SpokeLiquidationConfigChangedType;
+  _dynamicConfig: SpokeDynamicConfigChangedType;
+  _positionManager: SpokePositionManagerChangedType;
+  // V4 PositionManager storage
+  _registeredSpokes: Record<string, string>;
 };
 
 type Change<TName extends string = string> = {
@@ -343,6 +402,49 @@ function primitiveReplacer(
         showDecimals: true,
         patchedValue: BigInt(data) == 0n ? 0n : BigInt(data) - BigInt(1e4),
       });
+    // V4 Hub: RAY-scaled fields (27 decimals)
+    if (
+      [
+        "drawnIndex",
+        "drawnRate",
+        "premiumOffsetRay",
+        "deficitRay",
+        "targetHealthFactor",
+        "healthFactorForMaxBonus",
+      ].includes(key)
+    )
+      return prettifyNumber({
+        decimals: 27,
+        value: data,
+        showDecimals: true,
+      });
+    // V4 Hub/Spoke: BPS fields (basis points)
+    if (
+      [
+        "liquidityFee",
+        "riskPremiumThreshold",
+        "collateralRisk",
+        "collateralFactor",
+        "liquidationFee",
+        "liquidationBonusFactor",
+        "riskPremium",
+      ].includes(key)
+    )
+      return prettifyNumber({
+        decimals: 2,
+        value: data,
+        suffix: "%",
+        showDecimals: true,
+      });
+    // V4 Hub/Spoke: maxLiquidationBonus is in BPS with 10000 base (same as V3 liquidationBonus)
+    if (["maxLiquidationBonus"].includes(key))
+      return prettifyNumber({
+        decimals: 2,
+        value: data,
+        suffix: "%",
+        showDecimals: true,
+        patchedValue: BigInt(data) == 0n ? 0n : BigInt(data) - BigInt(1e4),
+      });
   }
   return data;
 }
@@ -456,6 +558,48 @@ export async function enhanceStateDiff(
               value: data as string,
               showDecimals: true,
             });
+          }
+          return data;
+        });
+      }
+      // V4 Hub: _assets mapping — format share/amount fields with asset decimals
+      if (isChangeOfType(change, "_assets")) {
+        await formatBeforeAndAfter(change, async (data) => {
+          const decimals = data.decimals ? Number(data.decimals) : 0;
+          if (decimals > 0) {
+            for (const field of [
+              "liquidity",
+              "realizedFees",
+              "addedShares",
+              "swept",
+              "drawnShares",
+              "premiumShares",
+            ]) {
+              if (data[field as keyof typeof data])
+                (data as any)[field] = prettifyNumber({
+                  decimals,
+                  value: (data as any)[field],
+                  showDecimals: true,
+                });
+            }
+          }
+          return data;
+        });
+      }
+      // V4 Hub: _spokes mapping — format share/amount fields
+      if (isChangeOfType(change, "_spokes")) {
+        await formatBeforeAndAfter(change, async (data) => {
+          for (const field of [
+            "drawnShares",
+            "premiumShares",
+            "addedShares",
+          ]) {
+            if (data[field as keyof typeof data])
+              (data as any)[field] = prettifyNumber({
+                decimals: 0,
+                value: (data as any)[field],
+                showDecimals: false,
+              });
           }
           return data;
         });
