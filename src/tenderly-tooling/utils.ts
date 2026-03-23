@@ -7,6 +7,7 @@ import {
   Hex,
   zeroAddress,
 } from "viem";
+import { readContract } from "viem/actions";
 import {
   IAggregatorInterface_ABI,
   IERC20Metadata_ABI,
@@ -75,6 +76,61 @@ export async function assetIndexesToAsset(
       return `unknown(id: ${index})`;
     }),
   );
+}
+
+// Minimal ABI for IHub.getAsset — returns struct with .underlying field
+const IHub_getAsset_ABI = [
+  {
+    inputs: [{ name: "assetId", type: "uint256" }],
+    name: "getAsset",
+    outputs: [
+      {
+        type: "tuple",
+        components: [
+          { name: "liquidity", type: "uint120" },
+          { name: "realizedFees", type: "uint120" },
+          { name: "decimals", type: "uint8" },
+          { name: "addedShares", type: "uint120" },
+          { name: "swept", type: "uint120" },
+          { name: "premiumOffsetRay", type: "int200" },
+          { name: "drawnShares", type: "uint120" },
+          { name: "premiumShares", type: "uint120" },
+          { name: "liquidityFee", type: "uint16" },
+          { name: "drawnIndex", type: "uint120" },
+          { name: "drawnRate", type: "uint96" },
+          { name: "lastUpdateTimestamp", type: "uint40" },
+          { name: "underlying", type: "address" },
+          { name: "irStrategy", type: "address" },
+          { name: "feeReceiver", type: "address" },
+          { name: "reinvestmentController", type: "address" },
+        ],
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+] as const;
+
+/**
+ * Resolve a V4 Hub assetId to { symbol, decimals } via on-chain lookup.
+ * Calls IHub.getAsset(assetId) → underlying address → ERC20 metadata.
+ */
+export async function findV4Asset(
+  client: Client,
+  hubAddress: Hex,
+  assetId: number,
+): Promise<AssetInfo> {
+  try {
+    const asset = await readContract(client, {
+      abi: IHub_getAsset_ABI,
+      functionName: "getAsset",
+      args: [BigInt(assetId)],
+      address: hubAddress,
+    });
+    return findAsset(client, asset.underlying as Hex);
+  } catch (e) {
+    return { symbol: "unknown", decimals: 0 };
+  }
 }
 
 export function addAssetSymbol(asset: AssetInfo, value: Address) {
